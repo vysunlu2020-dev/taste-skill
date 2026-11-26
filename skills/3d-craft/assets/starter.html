@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D Scene</title>
+<style>
+  :root { --bg: #e9e7e3; --fg: #1d1d1f; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #17181a; --fg: #ececec; } }
+  :root[data-theme="dark"] { --bg: #17181a; --fg: #ececec; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden;
+    font: 14px/1.4 system-ui, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<script type="module">
+/*
+DETAIL INVENTORY: <object>   bbox L x W x H = ? x ? x ? m
+# silhouette
+# primary
+# secondary
+# tertiary
+# materials
+# life
+# skipped
+*/
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+// ---------- renderer / scene / camera ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const bgColor = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#e9e7e3';
+scene.background = new THREE.Color(bgColor);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.8;
+
+const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.01, 200);
+camera.position.set(1.6, 1.0, 2.2);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.target.set(0, 0.25, 0);
+
+// ---------- lights ----------
+const key = new THREE.DirectionalLight(0xfff4e6, 2.6);
+key.position.set(2.5, 3.5, 2.0);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.bias = -0.0002;
+key.shadow.normalBias = 0.02;
+key.shadow.radius = 4;
+scene.add(key);
+const rim = new THREE.DirectionalLight(0xdfe8ff, 1.2);
+rim.position.set(-2.5, 2.0, -3.0);
+scene.add(rim);
+
+// ---------- ground with soft contact shadow ----------
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({ opacity: 0.22 }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+function contactShadow(radius = 0.6, opacity = 0.35) {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  grd.addColorStop(0, `rgba(0,0,0,${opacity})`); grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 256, 256);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2, radius * 2),
+    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2; m.position.y = 0.0005; m.renderOrder = -1;
+  return m;
+}
+
+// ---------- the subject: build the object inside this group ----------
+const subject = new THREE.Group();
+subject.name = 'subject';
+scene.add(subject);
+
+// --- example part (replace): a bevelled box sitting on the ground ---
+const body = new THREE.Group(); body.name = 'body';
+const mat = new THREE.MeshPhysicalMaterial({ color: 0x3a5f8f, roughness: 0.4, clearcoat: 0.5, clearcoatRoughness: 0.1 });
+const box = new THREE.Mesh(new RoundedBoxGeometry(0.6, 0.4, 0.4, 5, 0.03), mat);
+box.position.y = 0.2;
+body.add(box);
+subject.add(body);
+// ---------------------------------------------------------------------
+
+subject.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+const box3 = new THREE.Box3().setFromObject(subject);
+const size = box3.getSize(new THREE.Vector3());
+scene.add(contactShadow(Math.max(size.x, size.z) * 0.75));
+
+// fit shadow camera to the subject
+const center = box3.getCenter(new THREE.Vector3());
+const r = Math.max(size.x, size.y, size.z) * 1.6;          // shadows fall at an angle: give them room
+key.target.position.copy(center); scene.add(key.target);
+key.position.copy(center).add(new THREE.Vector3(2.5, 3.5, 2.0).setLength(r * 3));
+Object.assign(key.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 0.01, far: r * 8 });
+key.shadow.camera.updateProjectionMatrix();
+controls.target.copy(center);
+
+// ---------- loop / resize ----------
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+const render = () => renderer.render(scene, camera);
+renderer.setAnimationLoop(() => { controls.update(); render(); });
+
+// hooks for scripts/render-views.mjs (keep these)
+window.__three = { THREE, scene, camera, renderer, controls, subject, render };
+window.__ready = true;
+</script>
+</body>
+</html>

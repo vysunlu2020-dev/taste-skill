@@ -149,6 +149,23 @@ Everything is a plain Node 22+ script in the skill folder; none installs anythin
 
 First run, from the project folder (a deal also arms the finish gate there): `node scripts/start.mjs deal --page software` (kinds: `software`, `gaming`, `tech`, `product`, `service`, `place`). Check a built page with `node scripts/consistency.mjs <url or file> --page <kind>`.
 
+## 3d-craft (3D drawing skill)
+
+`skills/3d-craft` is a second skill for drawing detailed 3D: objects, products, vehicles,
+buildings, characters and scenes in Three.js (also React Three Fiber, Blender Python, isometric
+SVG). It forces a look-first loop: a written detail inventory and real-world proportions before
+any geometry, bevels and real seams, physically based materials from a value table, studio
+lighting, then `scripts/render-views.mjs` renders the scene from seven angles plus clay,
+wireframe and per-part close-ups into one contact sheet that the agent must read and critique
+before calling the work done. `scripts/sketchfab-refs.mjs` finds reference models to study.
+
+```bash
+node skills/3d-craft/scripts/render-views.mjs scene.html --out renders --wireframe
+```
+
+It installs with the rest (`./install.sh`, or `./install.sh 3d-craft`) and is linked into
+`.claude/skills/` so Claude Code picks it up when working in this repository.
+
 ## Moved skills
 
 This repo holds one skill, `design-taste-frontend`. The others moved to repos of their own and kept their install names:
