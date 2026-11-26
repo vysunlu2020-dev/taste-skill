@@ -2,6 +2,7 @@
 // render-views.mjs - render a Three.js scene from many angles so every detail can be inspected.
 //
 //   node render-views.mjs scene.html [--out dir] [--views front,side,...] [--size 1000]
+//        (custom view: azimuth:elevation, e.g. --views side,-55:18; azimuth 0 looks from +z, 90 from +x)
 //        [--focus partA,partB] [--zoom 2.5] [--details 6] [--wireframe] [--no-grey] [--normals]
 //        [--three-version 0.170.0] [--wait 1500]
 //
@@ -217,9 +218,9 @@ async function shoot(file, label, az, el, mode = 'normal', partIdx = -1, factor 
 }
 
 for (const v of views) {
-  const [az, el] = VIEWS[v] || (v.match(/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/) ? v.split(',').map(Number) : [null]);
-  if (az == null) { warnings.push('unknown view ' + v); continue; }
-  await shoot(`${v.replace(',', '_')}.png`, v, az, el);
+  const [az, el] = VIEWS[v] || (v.match(/^-?\d+(\.\d+)?:-?\d+(\.\d+)?$/) ? v.split(':').map(Number) : [null]);
+  if (az == null) { warnings.push(`unknown view "${v}" (named views: ${Object.keys(VIEWS).join(', ')}; custom: azimuth:elevation in degrees)`); continue; }
+  await shoot(`view_${v.replace(':', '_')}.png`.replace(/^view_(?=[a-z])/, ''), v, az, el);
 }
 if (doGrey) {
   await shoot('clay-three-quarter.png', 'clay 3/4', ...VIEWS['three-quarter'], 'grey');
@@ -257,6 +258,7 @@ const sheet = await browser.newPage({ viewport: { width: cols * (cell + 6) + 6, 
 await sheet.setContent(html);
 await sheet.screenshot({ path: path.join(outDir, 'contact-sheet.png'), fullPage: true });
 
+if (!shots.length) { console.error('no images rendered:\n  ' + warnings.join('\n  ')); await browser.close(); server.close(); process.exit(1); }
 const report = { scene: scenePath, outDir, views: shots.map(s => s.file), parts, stats, consoleErrors, warnings };
 await writeFile(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2));
 await browser.close(); server.close();

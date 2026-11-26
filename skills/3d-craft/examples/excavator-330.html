@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Excavator 330</title>
+<style>
+  :root { --bg: #e9e7e3; --fg: #1d1d1f; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #1b1c1e; --fg: #ececec; } }
+  :root[data-theme="dark"] { --bg: #1b1c1e; --fg: #ececec; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden;
+    font: 14px/1.4 system-ui, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .hint { position: fixed; left: 16px; bottom: 14px; opacity: .6; font-size: 12px; pointer-events: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div class="hint">Drag to orbit · scroll to zoom</div>
+<script type="module">
+/*
+DETAIL INVENTORY: 330-class hydraulic excavator (~30 t)   bbox L x W x H ~ 10.2 x 3.19 x 5.4 m (this pose)
+Units: metres. +x = front (boom side), +y = up, +z = machine left (cab side). Swing centre at origin.
+Measurements: track length 4.65, gauge 2.59, shoe 0.60, cab height 3.15, counterweight clearance 1.13,
+tail radius ~3.05, boom ~6.15, stick ~3.2.
+# undercarriage
+ 1 track frames, sloped ends, recesses     2 48 triple-grouser shoes per side + link rails
+ 3 front idler                             4 rear sprocket + teeth          5 final-drive housing + bolts
+ 6 7 lower rollers / 2 upper rollers       7 carbody                        8 swing ring
+# upper
+ 9 skirt frame   10 counterweight, rounded rear corners   11 engine hood   12 louvred engine doors
+13 hood-top grilles   14 right-front tank/tool box   15 black tread steps   16 exhaust pipe
+17 two GNSS masts     18 tail lamps   19 door seams + handles   20 rear badge   21 side "330" badge
+22 boom foot lugs     23 boom cylinder mounts   24 control valve + hose bundle at boom foot
+# cab
+25 black frame + pillars   26 two-piece front glass   27 door + B pillar   28 side / rear glass
+29 roof + front lights     30 whip antenna   31 wiper   32 seat + consoles   33 mirrors
+34 handrail behind cab     35 handrails on right-hand tank box
+# front
+36 banana boom with deep knee   37 two boom cylinders   38 stick cylinder on top of boom
+39 stick with tail              40 bucket cylinder in front of stick   41 idler links + H-link
+42 pins with bosses and caps    43 four steel lines + clamps on boom top
+44 hose loops at boom nose / foot   45 hoses along stick   46 boom work lights   47 boom badge
+48 bucket: side plates, shell, lip, 5 teeth + adapters, wear strips, ears
+# materials
+49 yellow satin paint + clearcoat   50 black paint   51 chrome rods   52 rubber hoses
+53 tinted glass   54 red lamps   55 dull steel pins
+# skipped: brand logo (trademark, generic badges instead), track pin bushings, bolt heads on panels
+*/
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+const V2 = THREE.Vector2, V3 = THREE.Vector3;
+const v2 = (x, y) => new V2(x, y), v3 = (x, y, z) => new V3(x, y, z);
+const UP = v3(0, 1, 0);
+
+// ---------- renderer / scene / camera ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#e9e7e3');
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.65;
+
+const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.05, 300);
+camera.position.set(-9, 7.5, 17);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.minDistance = 4; controls.maxDistance = 45;
+controls.maxPolarAngle = Math.PI * 0.495;
+
+const key = new THREE.DirectionalLight(0xfff4e6, 2.6);
+key.castShadow = true;
+key.shadow.mapSize.set(4096, 4096);
+key.shadow.bias = -0.0003; key.shadow.normalBias = 0.03; key.shadow.radius = 4;
+scene.add(key);
+const rim = new THREE.DirectionalLight(0xdfe8ff, 1.1);
+rim.position.set(-8, 7, -10);
+scene.add(rim);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.ShadowMaterial({ opacity: 0.22 }));
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
+scene.add(ground);
+
+// ---------- textures ----------
+function noiseTexture(size = 256, scale = 6, contrast = 0.18, base = 0.5) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d'), img = g.createImageData(size, size);
+  const rnd = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
+  const sm = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+    const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+    const a = rnd(xi, yi), b = rnd(xi + 1, yi), c2 = rnd(xi, yi + 1), d = rnd(xi + 1, yi + 1);
+    return a + (b - a) * u + (c2 - a) * v + (a - b - c2 + d) * u * v; };
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    let n = 0, amp = 0.5, f = scale / size;
+    for (let o = 0; o < 4; o++) { n += amp * sm(x * f, y * f); amp *= 0.5; f *= 2; }
+    const val = Math.max(0, Math.min(255, (base + (n - 0.5) * contrast * 2) * 255));
+    const i = (y * size + x) * 4; img.data[i] = img.data[i + 1] = img.data[i + 2] = val; img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 3); return t;
+}
+const roughNoise = noiseTexture();
+
+function badgeMaterial(text, w = 1024, h = 360, { round = false } = {}) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = '#1b1b1b';
+  if (round) { g.beginPath(); g.roundRect(8, 8, w - 16, h - 16, h * 0.12); g.fill(); }
+  else {
+    const sk = h * 0.28;
+    g.beginPath(); g.moveTo(sk, 0); g.lineTo(w, 0); g.lineTo(w - sk, h); g.lineTo(0, h); g.closePath(); g.fill();
+    g.fillStyle = '#c8102e';                                     // red slash
+    g.beginPath(); g.moveTo(w - sk * 1.9, h); g.lineTo(w - sk * 0.4, h * 0.42); g.lineTo(w - sk * 0.1, h * 0.42); g.lineTo(w - sk * 1.45, h); g.fill();
+    g.fillStyle = '#f2f2f2';
+    g.beginPath(); g.moveTo(w - sk * 2.25, h); g.lineTo(w - sk * 0.7, h * 0.36); g.lineTo(w - sk * 0.5, h * 0.36); g.lineTo(w - sk * 2.0, h); g.fill();
+  }
+  g.fillStyle = '#f4f4f4';
+  g.font = `900 ${Math.round(h * (round ? 0.5 : 0.62))}px "Arial Black", Arial, sans-serif`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, round ? w / 2 : w * 0.44, h * 0.53);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.35,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+}
+
+// ---------- materials (references/materials.md) ----------
+const M = {
+  yellow: new THREE.MeshPhysicalMaterial({ color: 0xe39b00, roughness: 0.4, roughnessMap: roughNoise,
+    clearcoat: 0.35, clearcoatRoughness: 0.25 }),
+  yellowDark: new THREE.MeshPhysicalMaterial({ color: 0xc98700, roughness: 0.5, roughnessMap: roughNoise }),
+  black: new THREE.MeshStandardMaterial({ color: 0x1f1f1f, roughness: 0.55, roughnessMap: roughNoise }),
+  blackGloss: new THREE.MeshPhysicalMaterial({ color: 0x1a1a1a, roughness: 0.3, clearcoat: 0.6 }),
+  recess: new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.95 }),
+  track: new THREE.MeshStandardMaterial({ color: 0x272727, roughness: 0.7, roughnessMap: roughNoise }),
+  steel: new THREE.MeshStandardMaterial({ color: 0x8d8f91, metalness: 1, roughness: 0.4 }),
+  chrome: new THREE.MeshStandardMaterial({ color: 0xdfe1e2, metalness: 1, roughness: 0.08 }),
+  hose: new THREE.MeshStandardMaterial({ color: 0x191919, roughness: 0.75 }),
+  glass: new THREE.MeshPhysicalMaterial({ color: 0x23303a, roughness: 0.04, metalness: 0, transparent: true,
+    opacity: 0.42, envMapIntensity: 1.4, side: THREE.DoubleSide, depthWrite: false }),
+  lamp: new THREE.MeshStandardMaterial({ color: 0xb3121b, emissive: 0x500000, roughness: 0.15 }),
+  lens: new THREE.MeshStandardMaterial({ color: 0xe8eef2, emissive: 0x222222, roughness: 0.05 }),
+  roof: new THREE.MeshStandardMaterial({ color: 0x161616, roughness: 0.85, roughnessMap: roughNoise }),
+  seat: new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.85 }),
+};
+M.glass.castShadowOff = true;
+
+// ---------- helpers (references/modeling.md) ----------
+function rbox(x0, x1, y0, y1, z0, z1, mat, r = 0.04, parent) {
+  const w = x1 - x0, h = y1 - y0, d = z1 - z0;
+  const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w / 2.01, h / 2.01, d / 2.01)), mat);
+  m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+  if (parent) parent.add(m);
+  return m;
+}
+function cylBetween(a, b, r, mat, seg = 20, parent, r2 = r) {
+  const d = new V3().subVectors(b, a), L = d.length();
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r2, r, L, seg), mat);
+  m.quaternion.setFromUnitVectors(UP, d.normalize());
+  m.position.copy(a).add(b).multiplyScalar(0.5);
+  if (parent) parent.add(m);
+  return m;
+}
+function pinZ(x, y, z, r, len, mat, parent, seg = 28) {
+  const g = new THREE.CylinderGeometry(r, r, len, seg); g.rotateX(Math.PI / 2);
+  const m = new THREE.Mesh(g, mat); m.position.set(x, y, z);
+  if (parent) parent.add(m);
+  return m;
+}
+function extrudeXY(shape, depth, mat, z = 0, bevel = 0.02, parent) {
+  const g = new THREE.ExtrudeGeometry(shape, { depth: Math.max(depth - 2 * bevel, 0.001), bevelEnabled: bevel > 0,
+    bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 24, steps: 1 });
+  g.translate(0, 0, -(depth - 2 * bevel) / 2);
+  const m = new THREE.Mesh(g, mat); m.position.z = z;
+  if (parent) parent.add(m);
+  return m;
+}
+function polyShape(pts) { const s = new THREE.Shape(); s.moveTo(pts[0].x, pts[0].y); pts.slice(1).forEach(p => s.lineTo(p.x, p.y)); s.closePath(); return s; }
+function hose(points, r, mat = M.hose, parent, seg = 64) {
+  const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), seg, r, 10), mat);
+  if (parent) parent.add(m);
+  return m;
+}
+// a band (boom, stick, links): offset a dense 2D centreline by +-h/2 with round end caps
+function band(pts, hFn) {
+  const n = pts.length, top = [], bot = [], nor = [];
+  for (let i = 0; i < n; i++) {
+    const a = pts[Math.max(i - 1, 0)], b = pts[Math.min(i + 1, n - 1)];
+    const t = new V2().subVectors(b, a).normalize(), nn = v2(-t.y, t.x), h = hFn(i / (n - 1)) / 2;
+    top.push(pts[i].clone().addScaledVector(nn, h)); bot.push(pts[i].clone().addScaledVector(nn, -h)); nor.push(nn);
+  }
+  const s = new THREE.Shape();
+  s.moveTo(top[0].x, top[0].y);
+  const a0 = Math.atan2(nor[0].y, nor[0].x);
+  s.absarc(pts[0].x, pts[0].y, hFn(0) / 2, a0, a0 + Math.PI, false);
+  for (let i = 1; i < n; i++) s.lineTo(bot[i].x, bot[i].y);
+  const a1 = Math.atan2(-nor[n - 1].y, -nor[n - 1].x);
+  s.absarc(pts[n - 1].x, pts[n - 1].y, hFn(1) / 2, a1, a1 + Math.PI, false);
+  for (let i = n - 2; i >= 1; i--) s.lineTo(top[i].x, top[i].y);
+  s.closePath();
+  const at = (arr, t) => arr[Math.round(THREE.MathUtils.clamp(t, 0, 1) * (n - 1))].clone();
+  return { shape: s, top: t => at(top, t), bot: t => at(bot, t), mid: t => at(pts, t), nor: t => at(nor, t),
+    tan: t => { const i = Math.round(t * (n - 1)); return new V2().subVectors(pts[Math.min(i + 1, n - 1)], pts[Math.max(i - 1, 0)]).normalize(); } };
+}
+const lerpH = (stops) => t => {             // piecewise-smooth height profile from [t, h] stops
+  for (let i = 0; i < stops.length - 1; i++) {
+    const [ta, ha] = stops[i], [tb, hb] = stops[i + 1];
+    if (t <= tb) { const u = (t - ta) / (tb - ta); return ha + (hb - ha) * u * u * (3 - 2 * u); }
+  }
+  return stops[stops.length - 1][1];
+};
+// hydraulic cylinder from base eye A to rod eye B (both in the parent's frame)
+function hydCyl(A, B, { rb = 0.11, rr = 0.065, frac = 0.56, eyeW = 0.2, parent } = {}) {
+  const g = new THREE.Group();
+  const d = new V3().subVectors(B, A), L = d.length(), dir = d.clone().normalize();
+  const q = new THREE.Quaternion().setFromUnitVectors(UP, dir);
+  const seg = (r, from, len, mat, r2 = r) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r2, r, len, 32), mat);
+    m.quaternion.copy(q); m.position.copy(A).addScaledVector(dir, from + len / 2); g.add(m); return m;
+  };
+  const bl = L * frac;
+  seg(rb * 0.75, 0.0, 0.16, M.black);                    // base neck
+  seg(rb * 1.06, 0.12, 0.08, M.black);                   // base cap
+  seg(rb, 0.18, bl - 0.24, M.blackGloss);                // barrel
+  seg(rb * 1.13, bl - 0.12, 0.14, M.black);              // gland
+  seg(rb * 0.85, bl + 0.02, 0.03, M.steel);              // wiper seal
+  seg(rr, bl, L - bl - 0.12, M.chrome);                  // rod
+  seg(rr * 1.25, L - 0.17, 0.12, M.steel);               // rod end
+  pinZ(A.x, A.y, A.z, rb * 0.85, eyeW, M.black, g);
+  pinZ(B.x, B.y, B.z, rb * 0.8, eyeW, M.steel, g);
+  // two hydraulic ports + short hoses on the barrel
+  for (const f of [0.26, bl - 0.22]) {
+    const p = A.clone().addScaledVector(dir, f);
+    const side = v3(0, 0, 1).cross(dir).normalize();      // in-plane normal
+    seg(rb * 0.22, f - 0.04, 0.08, M.steel).position.copy(p.clone().addScaledVector(side, rb * 1.02));
+  }
+  if (parent) parent.add(g);
+  return g;
+}
+
+// ====================================================================
+// subject
+// ====================================================================
+const subject = new THREE.Group(); subject.name = 'subject'; scene.add(subject);
+
+// ---------------- undercarriage ----------------
+const under = new THREE.Group(); under.name = 'undercarriage'; subject.add(under);
+const TR = { cx: 1.88, cy: 0.51, R: 0.45, gauge: 2.59, shoe: 0.6 };
+const straight = 2 * TR.cx, perim = 2 * straight + 2 * Math.PI * TR.R;
+function trackAt(s) {
+  s = ((s % perim) + perim) % perim;
+  if (s < straight) return { p: v2(-TR.cx + s, TR.cy - TR.R), t: v2(1, 0), n: v2(0, -1) };
+  s -= straight;
+  if (s < Math.PI * TR.R) { const a = -Math.PI / 2 + s / TR.R; return { p: v2(TR.cx + TR.R * Math.cos(a), TR.cy + TR.R * Math.sin(a)), t: v2(-Math.sin(a), Math.cos(a)), n: v2(Math.cos(a), Math.sin(a)) }; }
+  s -= Math.PI * TR.R;
+  if (s < straight) return { p: v2(TR.cx - s, TR.cy + TR.R), t: v2(-1, 0), n: v2(0, 1) };
+  s -= straight;
+  const a = Math.PI / 2 + s / TR.R;
+  return { p: v2(-TR.cx + TR.R * Math.cos(a), TR.cy + TR.R * Math.sin(a)), t: v2(-Math.sin(a), Math.cos(a)), n: v2(Math.cos(a), Math.sin(a)) };
+}
+const SHOES = 48, pitch = perim / SHOES;
+const shoeGeo = (() => {
+  const parts = [];
+  const box = (w, h, d, x, y, z) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); parts.push(g); };
+  box(pitch * 0.93, 0.024, TR.shoe, 0, -0.012, 0);                                  // plate
+  for (const x of [-0.065, 0, 0.065]) box(0.02, 0.03, TR.shoe, x, -0.039, 0);       // triple grousers
+  for (const z of [-0.2, 0.2]) box(pitch * 0.96, 0.09, 0.055, 0, 0.045, z);        // link rails
+  box(0.05, 0.02, 0.16, -pitch * 0.25, 0.01, 0);                                    // mud hole rim (raised strip)
+  box(0.05, 0.02, 0.16, pitch * 0.25, 0.01, 0);
+  return mergeGeometries(parts);
+})();
+const pinGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.5, 10).rotateX(Math.PI / 2).translate(0, 0.045, 0);
+for (const side of [1, -1]) {
+  const zc = side * TR.gauge / 2;
+  const shoes = new THREE.InstancedMesh(shoeGeo, M.track, SHOES);
+  const pins = new THREE.InstancedMesh(pinGeo, M.steel, SHOES);
+  const m = new THREE.Matrix4(), bx = new V3(), by = new V3(), bz = v3(0, 0, 1);
+  for (let i = 0; i < SHOES; i++) {
+    const { p, t, n } = trackAt(i * pitch);
+    bx.set(t.x, t.y, 0); by.set(-n.x, -n.y, 0);
+    m.makeBasis(bx, by, bz).setPosition(p.x, p.y, zc);
+    shoes.setMatrixAt(i, m);
+    const q = trackAt(i * pitch + pitch / 2);
+    m.makeBasis(v3(q.t.x, q.t.y, 0), v3(-q.n.x, -q.n.y, 0), bz).setPosition(q.p.x, q.p.y, zc);
+    pins.setMatrixAt(i, m);
+    shoes.setColorAt(i, new THREE.Color().setHSL(0, 0, 0.82 + Math.random() * 0.18));
+  }
+  under.add(shoes, pins);
+
+  // track frame (sloped ends) with recesses on the outer face
+  const tf = extrudeXY(polyShape([v2(-1.5, 0.3), v2(1.5, 0.3), v2(1.74, 0.5), v2(1.55, 0.84), v2(-1.55, 0.84), v2(-1.74, 0.5)]),
+    0.36, M.black, zc, 0.03, under);
+  tf.name = 'track-frame';
+  for (let i = 0; i < 6; i++) rbox(-1.25 + i * 0.5, -1.05 + i * 0.5, 0.42, 0.52, zc + side * 0.175, zc + side * 0.19, M.recess, 0.01, under);
+  rbox(-1.35, 1.35, 0.78, 0.84, zc - 0.21, zc + 0.21, M.black, 0.02, under);         // top cover plate
+  // lower rollers + upper carrier rollers
+  for (let i = 0; i < 7; i++) {
+    const x = -1.38 + i * 0.46;
+    pinZ(x, 0.26, zc, 0.105, 0.28, M.track, under);
+    pinZ(x, 0.26, zc, 0.07, 0.42, M.black, under);
+  }
+  for (const x of [-0.75, 0.75]) { pinZ(x, 0.86 - 0.005, zc, 0.085, 0.24, M.track, under); }
+  // front idler: lathe with centre flange
+  const idlerProf = [v2(0.06, -0.12), v2(0.38, -0.12), v2(0.4, -0.1), v2(0.4, -0.03), v2(0.43, -0.02), v2(0.43, 0.02), v2(0.4, 0.03), v2(0.4, 0.1), v2(0.38, 0.12), v2(0.06, 0.12)];
+  const idler = new THREE.Mesh(new THREE.LatheGeometry(idlerProf, 48).rotateX(Math.PI / 2), M.track);
+  idler.position.set(TR.cx, TR.cy, zc); under.add(idler);
+  pinZ(TR.cx, TR.cy, zc + side * 0.12, 0.13, 0.04, M.black, under);
+  for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2;
+    pinZ(TR.cx + Math.cos(a) * 0.25, TR.cy + Math.sin(a) * 0.25, zc + side * 0.12, 0.045, 0.03, M.recess, under); }
+  // rear sprocket with teeth + final drive
+  pinZ(-TR.cx, TR.cy, zc, 0.36, 0.08, M.track, under, 40);
+  const teeth = new THREE.InstancedMesh(new THREE.BoxGeometry(0.075, 0.08, 0.07), M.track, 22);
+  for (let k = 0; k < 22; k++) {
+    const a = k / 22 * Math.PI * 2;
+    m.makeRotationZ(a).setPosition(-TR.cx + Math.cos(a) * 0.39, TR.cy + Math.sin(a) * 0.39, zc);
+    teeth.setMatrixAt(k, m);
+  }
+  under.add(teeth);
+  const fdProf = [v2(0, 0), v2(0.31, 0), v2(0.33, 0.02), v2(0.33, 0.12), v2(0.29, 0.16), v2(0.29, 0.3), v2(0.26, 0.33), v2(0, 0.33)];
+  const fd = new THREE.Mesh(new THREE.LatheGeometry(fdProf, 40).rotateX(-side * Math.PI / 2), M.black);
+  fd.position.set(-TR.cx, TR.cy, zc - side * 0.04); under.add(fd);
+  for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2;
+    pinZ(-TR.cx + Math.cos(a) * 0.27, TR.cy + Math.sin(a) * 0.27, zc + side * 0.05, 0.018, 0.03, M.steel, under, 6); }
+  // track guard + adjuster cover
+  rbox(1.0, 1.6, 0.52, 0.76, zc + side * 0.18 - 0.01, zc + side * 0.18 + 0.01, M.black, 0.005, under);
+}
+// carbody + swing ring
+rbox(-0.95, 0.95, 0.42, 0.92, -1.12, 1.12, M.black, 0.06, under).name = 'carbody';
+rbox(-1.35, 1.35, 0.6, 0.86, -0.6, 0.6, M.black, 0.08, under);
+pinZ(0, 1.02, 0, 0.98, 0.2, M.black, under, 48).rotation.x = 0;
+under.children[under.children.length - 1].geometry.rotateX(Math.PI / 2);
+
+// ---------------- upper structure ----------------
+const upper = new THREE.Group(); upper.name = 'upper'; subject.add(upper);
+const ZL = 1.49, ZR = -1.49;                                         // upper width 2.98
+rbox(-2.25, 1.75, 1.13, 1.47, ZR, ZL, M.yellow, 0.05, upper).name = 'frame';
+rbox(-2.0, 1.6, 1.12, 1.16, ZR + 0.05, ZL - 0.05, M.black, 0.01, upper);       // dark underside lip
+
+// counterweight: plan shape with rounded rear corners, extruded up, rounded top edges
+const cwShape = new THREE.Shape();
+{ const x0 = -3.02, x1 = -2.2, r = 0.55, zl = ZL - 0.02, zr = ZR + 0.02;
+  cwShape.moveTo(x1, -zl); cwShape.lineTo(x0 + r, -zl); cwShape.quadraticCurveTo(x0, -zl, x0, -zl + r);
+  cwShape.lineTo(x0, -zr - r); cwShape.quadraticCurveTo(x0, -zr, x0 + r, -zr); cwShape.lineTo(x1, -zr); cwShape.closePath(); }
+const cwGeo = new THREE.ExtrudeGeometry(cwShape, { depth: 1.2, bevelEnabled: true, bevelThickness: 0.11, bevelSize: 0.1, bevelSegments: 5, curveSegments: 24 });
+cwGeo.rotateX(-Math.PI / 2);
+const cw = new THREE.Mesh(cwGeo, M.yellow); cw.position.y = 1.24; cw.name = 'counterweight'; upper.add(cw);
+// rear badge, tail lamps, lower recess line
+const rearBadge = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 0.72), badgeMaterial('330', 1024, 640, { round: true }));
+rearBadge.position.set(-3.13 - 0.004, 2.0, 0); rearBadge.rotation.y = -Math.PI / 2; upper.add(rearBadge);
+for (const z of [1.05, -1.05]) {
+  const lamp = rbox(-3.16, -3.08, 1.5, 1.56, z - 0.13, z + 0.13, M.lamp, 0.02, upper);
+}
+rbox(-3.15, -3.11, 1.36, 1.39, -1.0, 1.0, M.recess, 0.01, upper);
+
+// engine hood + filler to the right of the cab
+rbox(-2.3, -0.42, 1.44, 2.58, ZR + 0.01, ZL - 0.01, M.yellow, 0.09, upper).name = 'hood';
+rbox(-0.5, 0.02, 1.44, 2.32, ZR + 0.01, -0.46, M.yellow, 0.06, upper);
+// hood-top grilles (dark louvres) and access panel seams
+for (const z0 of [0.05, 0.55]) {
+  rbox(-2.0, -1.5, 2.575, 2.59, z0, z0 + 0.38, M.yellowDark, 0.01, upper);
+  for (let i = 0; i < 9; i++) rbox(-1.96 + i * 0.052, -1.935 + i * 0.052, 2.584, 2.594, z0 + 0.04, z0 + 0.34, M.recess, 0.004, upper);
+}
+for (const x of [-1.3, -0.95]) rbox(x, x + 0.008, 2.585, 2.59, ZR + 0.15, ZL - 0.15, M.recess, 0.002, upper);
+// left engine door: louvres, seams, handle
+for (const side of [1, -1]) {
+  const zf = side * (ZL - 0.01);
+  for (let i = 0; i < 4; i++) {
+    const y = 1.78 + i * 0.16;
+    rbox(-2.05, -1.25, y, y + 0.07, zf - 0.006, zf + 0.006, M.recess, 0.01, upper);
+  }
+  rbox(-1.2, -1.19, 1.5, 2.52, zf - 0.004, zf + 0.004, M.recess, 0.002, upper);
+  rbox(-2.22, -2.21, 1.5, 2.52, zf - 0.004, zf + 0.004, M.recess, 0.002, upper);
+  rbox(-1.32, -1.26, 1.62, 1.68, zf - 0.012, zf + 0.012, M.black, 0.01, upper);   // lock
+  rbox(-2.15, -2.09, 1.62, 1.68, zf - 0.012, zf + 0.012, M.black, 0.01, upper);
+}
+const sideBadge = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.52), badgeMaterial('330', 640, 540, { round: true }));
+sideBadge.position.set(-0.78, 1.98, ZL - 0.01 + 0.006); upper.add(sideBadge);
+const sideBadgeR = sideBadge.clone(); sideBadgeR.position.z = ZR + 0.01 - 0.006; sideBadgeR.rotation.y = Math.PI; upper.add(sideBadgeR);
+
+// right-front tank / tool box with step treads
+rbox(0.02, 1.72, 1.44, 2.18, ZR + 0.01, -0.48, M.yellow, 0.06, upper).name = 'tank-box';
+rbox(0.15, 0.45, 1.6, 2.0, ZR - 0.002, ZR + 0.02, M.yellow, 0.02, upper);            // side door
+rbox(0.4, 0.44, 1.66, 1.72, ZR - 0.012, ZR + 0.01, M.black, 0.01, upper);
+pinZ(0.35, 2.2, -1.0, 0.07, 0.05, M.black, upper).geometry.rotateX(Math.PI / 2);   // filler cap
+const tread = (x0, x1, y, z0, z1) => {
+  rbox(x0, x1, y, y + 0.03, z0, z1, M.black, 0.01, upper);
+  const n = Math.floor((x1 - x0) / 0.06);
+  for (let i = 0; i < n; i++) rbox(x0 + 0.02 + i * 0.06, x0 + 0.04 + i * 0.06, y + 0.03, y + 0.045, z0 + 0.03, z1 - 0.03, M.track, 0.005, upper);
+};
+tread(0.95, 1.65, 2.18, -1.3, -0.62);
+tread(1.62, 1.92, 1.32, -1.35, -0.7);
+tread(-0.42, 0.02, 2.32, -1.3, -0.6);
+
+// exhaust + GNSS masts + lifting eyes
+hose([v3(-1.35, 2.55, -0.55), v3(-1.35, 2.78, -0.55), v3(-1.42, 2.9, -0.55), v3(-1.6, 2.94, -0.55)], 0.065, M.black, upper);
+for (const [x, z, h] of [[-1.05, 1.05, 0.42], [-2.55, 1.15, 0.3]]) {
+  cylBetween(v3(x, 2.56, z), v3(x, 2.58 + h, z), 0.035, M.yellow, 16, upper);
+  pinZ(x, 2.6 + h, z, 0.1, 0.06, M.blackGloss, upper).geometry.rotateX(Math.PI / 2);
+}
+for (const z of [0.9, -0.9]) { const e = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.015, 8, 16), M.yellow); e.position.set(-2.8, 2.66, z); upper.add(e); }
+
+// boom foot lugs, cylinder mounts, control valve + hoses
+const zb = -0.12;                                     // boom plane
+for (const s of [1, -1]) {
+  extrudeXY(polyShape([v2(0.25, 1.44), v2(1.15, 1.44), v2(1.05, 2.0), v2(0.75, 2.38), v2(0.45, 2.3)]), 0.05, M.yellow, zb + s * 0.34, 0.01, upper);
+  extrudeXY(polyShape([v2(1.35, 1.3), v2(1.85, 1.3), v2(1.85, 1.62), v2(1.55, 1.75), v2(1.4, 1.62)]), 0.05, M.yellow, zb + s * 0.62, 0.01, upper);
+}
+rbox(0.0, 0.5, 1.47, 1.75, -0.4, 0.15, M.black, 0.03, upper);                       // control valve
+for (let i = 0; i < 6; i++) {
+  const z = -0.33 + i * 0.09;
+  hose([v3(0.1 + i * 0.04, 1.72, z), v3(0.35, 2.05, z), v3(0.6, 2.25, zb + (z - zb) * 0.6), v3(0.95, 2.55, zb + (z - zb) * 0.5)], 0.022, M.hose, upper, 24);
+}
+
+// handrails
+const rail = (pts) => hose(pts, 0.022, M.black, upper, 48);
+rail([v3(-0.45, 2.58, 1.38), v3(-0.45, 2.92, 1.38), v3(-0.52, 2.98, 1.38), v3(-0.85, 2.98, 1.38), v3(-0.95, 2.9, 1.38), v3(-0.95, 2.58, 1.38)]);
+rail([v3(1.6, 2.18, -1.42), v3(1.6, 2.98, -1.42), v3(1.5, 3.05, -1.42), v3(0.2, 3.05, -1.42), v3(0.1, 2.98, -1.42), v3(0.1, 2.32, -1.42)]);
+rail([v3(1.6, 2.18, -0.58), v3(1.6, 2.92, -0.58), v3(1.5, 2.98, -0.58), v3(0.45, 2.98, -0.58), v3(0.35, 2.9, -0.58), v3(0.35, 2.32, -0.58)]);
+rail([v3(1.6, 2.6, -1.42), v3(1.6, 2.6, -0.58)]);
+
+// ---------------- cab ----------------
+const cab = new THREE.Group(); cab.name = 'cab'; subject.add(cab);
+const C = { x0: -0.42, x1: 1.3, y0: 1.47, y1: 3.12, z0: 0.5, z1: 1.47 };
+rbox(C.x0, C.x1, C.y0, C.y0 + 0.17, C.z0, C.z1, M.black, 0.03, cab);                    // floor / lower panel
+rbox(C.x0 - 0.02, C.x1 + 0.04, C.y1 - 0.1, C.y1 + 0.03, C.z0 - 0.02, C.z1 + 0.02, M.roof, 0.04, cab);   // roof
+const post = (x, z) => rbox(x - 0.04, x + 0.04, C.y0 + 0.1, C.y1 - 0.05, z - 0.04, z + 0.04, M.black, 0.015, cab);
+for (const x of [C.x0 + 0.04, C.x1 - 0.04]) for (const z of [C.z0 + 0.04, C.z1 - 0.04]) post(x, z);
+post(0.55, C.z1 - 0.04); post(0.55, C.z0 + 0.04);                                         // B pillars
+rbox(C.x1 - 0.08, C.x1, 1.92, 1.98, C.z0, C.z1, M.black, 0.01, cab);                      // front glass split bar
+rbox(C.x0, C.x0 + 0.08, 2.02, 2.08, C.z0, C.z1, M.black, 0.01, cab);
+// glass panes (slightly inset in the frame)
+const pane = (w, h, px, py, pz, ry) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), M.glass); m.position.set(px, py, pz); m.rotation.y = ry; cab.add(m); m.userData.noShadow = true; return m; };
+pane(C.z1 - C.z0 - 0.1, 1.08, C.x1 - 0.02, 2.5, (C.z0 + C.z1) / 2, Math.PI / 2);          // upper front
+pane(C.z1 - C.z0 - 0.1, 0.24, C.x1 - 0.02, 1.79, (C.z0 + C.z1) / 2, Math.PI / 2);         // lower front
+pane(0.66, 1.36, 0.92, 2.32, C.z1 - 0.03, 0);                                             // door
+pane(0.86, 1.36, 0.06, 2.32, C.z1 - 0.03, 0);                                             // left rear
+pane(1.58, 1.36, 0.44, 2.32, C.z0 + 0.03, 0);                                             // right side
+pane(C.z1 - C.z0 - 0.1, 0.96, C.x0 + 0.03, 2.55, (C.z0 + C.z1) / 2, Math.PI / 2);         // rear
+rbox(0.98, 1.06, 2.1, 2.16, C.z1 - 0.01, C.z1 + 0.03, M.steel, 0.01, cab);                // door handle
+cylBetween(v3(C.x1 + 0.01, 2.0, 1.25), v3(C.x1 + 0.01, 2.85, 0.82), 0.008, M.black, 6, cab);   // wiper
+// interior: seat, consoles, joysticks
+rbox(-0.05, 0.4, 1.85, 1.98, 0.78, 1.22, M.seat, 0.05, cab);
+rbox(-0.18, -0.05, 1.95, 2.6, 0.8, 1.2, M.seat, 0.05, cab);
+for (const z of [0.62, 1.36]) { rbox(-0.05, 0.6, 1.64, 1.95, z - 0.08, z + 0.08, M.seat, 0.03, cab);
+  cylBetween(v3(0.45, 1.95, z), v3(0.48, 2.12, z), 0.018, M.black, 8, cab); }
+rbox(0.95, 1.2, 2.0, 2.3, 0.62, 0.8, M.seat, 0.02, cab);                                   // monitor
+// roof lights, antenna, mirrors
+for (const z of [0.65, 1.32]) { rbox(1.2, 1.32, 3.07, 3.17, z - 0.08, z + 0.08, M.black, 0.02, cab);
+  rbox(1.32, 1.335, 3.09, 3.15, z - 0.06, z + 0.06, M.lens, 0.005, cab); }
+cylBetween(v3(0.3, 3.15, 0.55), v3(0.3, 3.85, 0.55), 0.006, M.black, 6, cab);
+cylBetween(v3(1.28, 2.0, 1.47), v3(1.5, 2.35, 1.62), 0.015, M.black, 8, cab);
+pinZ(1.5, 2.42, 1.62, 0.11, 0.04, M.blackGloss, cab).geometry.rotateY(0.6);
+cylBetween(v3(1.6, 2.95, -1.42), v3(1.75, 3.25, -1.5), 0.015, M.black, 8, cab);
+pinZ(1.75, 3.32, -1.5, 0.1, 0.04, M.blackGloss, cab);
+
+// ---------------- front: boom ----------------
+const boom = new THREE.Group(); boom.name = 'boom'; boom.position.z = zb; subject.add(boom);
+const F = v2(0.75, 2.05);                                                               // boom foot pin
+const boomPts = new THREE.SplineCurve([F, v2(1.3, 3.2), v2(2.2, 4.12), v2(3.6, 4.48), v2(6.1, 4.62)]).getPoints(90);
+const N = boomPts[boomPts.length - 1].clone();                                          // boom nose pin
+const B = band(boomPts, lerpH([[0, 0.5], [0.18, 0.86], [0.34, 0.92], [0.55, 0.72], [1, 0.48]]));
+extrudeXY(B.shape, 0.6, M.yellow, 0, 0.035, boom);
+// raised top/bottom flange plates along the boom (catch light, read as welded box section)
+for (const [fn, s] of [[B.top, 1], [B.bot, -1]]) {
+  const pts = []; for (let i = 0; i <= 40; i++) { const t = 0.06 + i / 40 * 0.88; pts.push(fn(t).addScaledVector(B.nor(t), -s * 0.012)); }
+  const strip = [...pts.map(p => p.clone().addScaledVector(v2(0, 0), 0)), ...pts.slice().reverse().map((p, i) => p.clone().addScaledVector(B.nor(0.94 - i / 40 * 0.88), -s * 0.03))];
+  extrudeXY(polyShape(strip), 0.66, M.yellow, 0, 0.008, boom);
+}
+pinZ(F.x, F.y, 0, 0.24, 0.76, M.yellow, boom); pinZ(F.x, F.y, 0, 0.09, 0.84, M.steel, boom);
+pinZ(N.x, N.y, 0, 0.23, 0.68, M.yellow, boom); pinZ(N.x, N.y, 0, 0.085, 0.76, M.steel, boom);
+// boom cylinder rod-end boss (underside) and stick cylinder base lugs (top)
+const RB = B.bot(0.3).addScaledVector(B.nor(0.3), -0.1);
+extrudeXY(polyShape([B.bot(0.25).addScaledVector(B.nor(0.25), 0.05), B.bot(0.36).addScaledVector(B.nor(0.36), 0.05), RB.clone().add(v2(0.12, -0.08)), RB.clone().add(v2(-0.12, -0.1))]), 0.7, M.yellow, 0, 0.02, boom);
+pinZ(RB.x, RB.y, 0, 0.12, 1.12, M.steel, boom);
+const SB = B.top(0.42).addScaledVector(B.nor(0.42), 0.3);
+for (const s of [1, -1]) extrudeXY(polyShape([B.top(0.37), B.top(0.48), SB.clone().add(v2(0.15, 0.08)), SB.clone().add(v2(-0.15, 0.1))]), 0.05, M.yellow, s * 0.14, 0.01, boom);
+pinZ(SB.x, SB.y, 0, 0.1, 0.34, M.steel, boom);
+// boom cylinders (both sides) from the frame mounts
+const BC0 = v2(1.6, 1.5);
+for (const s of [1, -1]) hydCyl(v3(BC0.x, BC0.y, s * 0.48), v3(RB.x, RB.y, s * 0.48), { rb: 0.105, rr: 0.065, frac: 0.55, parent: boom });
+// work lights on the boom's left side
+for (const t of [0.3, 0.38]) {
+  const p = B.mid(t).addScaledVector(B.nor(t), -0.05);
+  rbox(p.x - 0.07, p.x + 0.07, p.y - 0.06, p.y + 0.06, 0.31, 0.41, M.black, 0.015, boom);
+  rbox(p.x + 0.07, p.x + 0.08, p.y - 0.045, p.y + 0.045, 0.32, 0.4, M.lens, 0.005, boom);
+}
+// boom badges (both faces), aligned to the boom
+{ const t = 0.66, p = B.mid(t), tg = B.tan(t), ang = Math.atan2(tg.y, tg.x);
+  for (const s of [1, -1]) {
+    const d = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 0.44), badgeMaterial('330'));
+    d.position.set(p.x, p.y, s * (0.3 + 0.004)); d.rotation.set(0, s > 0 ? 0 : Math.PI, s > 0 ? ang : -ang);
+    boom.add(d);
+  } }
+// steel lines along the boom top + clamps
+const lineZ = [-0.2, -0.07, 0.07, 0.2];
+for (const z of lineZ) {
+  const pts = []; for (let i = 0; i <= 30; i++) { const t = 0.08 + i / 30 * 0.84; const p = B.top(t).addScaledVector(B.nor(t), 0.07); pts.push(v3(p.x, p.y, z)); }
+  hose(pts, 0.022, M.yellow, boom, 120);
+}
+for (let i = 0; i < 6; i++) { const t = 0.15 + i * 0.14, p = B.top(t).addScaledVector(B.nor(t), 0.07), tg = B.tan(t);
+  const c = rbox(-0.04, 0.04, -0.045, 0.045, -0.26, 0.26, M.black, 0.01, boom); c.position.set(p.x, p.y, 0); c.rotation.z = Math.atan2(tg.y, tg.x); }
+
+// ---------------- front: stick ----------------
+const stick = new THREE.Group(); stick.name = 'stick'; stick.position.z = zb; subject.add(stick);
+const T = v2(5.98, 5.38), P = v2(6.22, 1.33);                                        // tail, bucket pin
+const stickPts = new THREE.SplineCurve([T, N.clone(), v2(6.16, 3.2), P]).getPoints(70);
+const S = band(stickPts, lerpH([[0, 0.46], [0.2, 0.64], [0.6, 0.5], [1, 0.4]]));
+extrudeXY(S.shape, 0.44, M.yellow, 0, 0.03, stick);
+pinZ(T.x, T.y, 0, 0.17, 0.5, M.yellow, stick); pinZ(T.x, T.y, 0, 0.07, 0.56, M.steel, stick);
+pinZ(P.x, P.y, 0, 0.17, 0.5, M.yellow, stick);
+// stick cylinder: base on boom lugs -> stick tail
+hydCyl(v3(SB.x, SB.y, 0), v3(T.x, T.y, 0), { rb: 0.12, rr: 0.075, frac: 0.6, eyeW: 0.24, parent: stick });
+// bucket cylinder: bracket on the stick's front face -> linkage joint J
+const BK = v2(6.52, 4.05);
+for (const s of [1, -1]) extrudeXY(polyShape([v2(6.3, 3.75), v2(6.3, 4.35), BK.clone().add(v2(0.1, 0.12)), BK.clone().add(v2(0.12, -0.12))]), 0.04, M.yellow, s * 0.13, 0.01, stick);
+pinZ(BK.x, BK.y, 0, 0.085, 0.32, M.steel, stick);
+const S1 = v2(6.3, 1.8), Lp = v2(6.72, 1.33);
+const J = (() => { const mid = S1.clone().add(Lp).multiplyScalar(0.5), d = Lp.clone().sub(S1), half = d.length() / 2;
+  const perp = v2(-d.y, d.x).normalize(); if (perp.x < 0) perp.negate(); return mid.addScaledVector(perp, Math.sqrt(0.62 ** 2 - half ** 2)); })();
+hydCyl(v3(BK.x, BK.y, 0), v3(J.x, J.y, 0), { rb: 0.1, rr: 0.065, frac: 0.55, eyeW: 0.2, parent: stick });
+// hoses along the stick's side + loops from boom nose to the bucket cylinder
+for (const z of [0.25, -0.25]) {
+  const pts = []; for (let i = 0; i <= 12; i++) { const t = 0.22 + i / 12 * 0.5; const p = S.top(t).addScaledVector(S.nor(t), -0.12); pts.push(v3(p.x, p.y, z)); }
+  hose(pts, 0.02, M.hose, stick, 48);
+}
+for (const [z, k] of [[-0.12, 0], [0.12, 1], [-0.2, 2], [0.2, 3]]) {
+  const a = B.top(0.92).addScaledVector(B.nor(0.92), 0.07);
+  hose([v3(a.x, a.y, z), v3(a.x + 0.25, a.y + 0.35 + k * 0.04, z), v3(6.4 + k * 0.03, 4.8 - k * 0.03, z * 1.2), v3(6.62, 4.4, z * 0.8), v3(BK.x + 0.05, BK.y + 0.18, z * 0.6)], 0.025, M.hose, stick, 48);
+}
+// linkage: idler links (both sides of stick) + H-link
+const linkage = new THREE.Group(); linkage.name = 'linkage'; linkage.position.z = zb; subject.add(linkage);
+for (const s of [1, -1]) {
+  extrudeXY(band([S1, J], () => 0.2).shape, 0.05, M.yellow, s * 0.27, 0.012, linkage);
+  extrudeXY(band([J, Lp], () => 0.24).shape, 0.05, M.yellow, s * 0.2, 0.012, linkage);
+}
+rbox(-0.06, 0.06, -0.06, 0.06, -0.18, 0.18, M.yellow, 0.02, linkage).position.set((J.x + Lp.x) / 2, (J.y + Lp.y) / 2, 0);
+for (const p of [S1, J, Lp]) { pinZ(p.x, p.y, 0, 0.07, 0.66, M.steel, linkage); for (const s of [1, -1]) pinZ(p.x, p.y, s * 0.33, 0.09, 0.03, M.black, linkage); }
+
+// ---------------- front: bucket ----------------
+const bucket = new THREE.Group(); bucket.name = 'bucket'; bucket.position.set(P.x, P.y, zb); subject.add(bucket);
+const BW = 1.32;
+const shellPts = new THREE.SplineCurve([v2(0.55, -0.02), v2(0.62, -0.45), v2(0.54, -0.85), v2(0.3, -1.13), v2(-0.1, -1.27), v2(-0.55, -1.27), v2(-0.86, -1.18), v2(-1.0, -1.12)]).getPoints(60);
+{ const c = v2(-0.25, -0.55), inner = [];
+  for (let i = 0; i < shellPts.length; i++) { const a = shellPts[Math.max(i - 1, 0)], b = shellPts[Math.min(i + 1, shellPts.length - 1)];
+    const t = b.clone().sub(a).normalize(); let n = v2(-t.y, t.x); if (n.dot(c.clone().sub(shellPts[i])) < 0) n.negate();
+    inner.push(shellPts[i].clone().addScaledVector(n, 0.035)); }
+  extrudeXY(polyShape([...shellPts, ...inner.reverse()]), BW, M.yellow, 0, 0.008, bucket); }
+const sidePlate = polyShape([...shellPts, v2(-0.95, -1.02), v2(-0.42, -0.3), v2(-0.05, 0.1), v2(0.45, 0.13)]);
+for (const s of [1, -1]) extrudeXY(sidePlate, 0.035, M.yellow, s * (BW / 2 + 0.005), 0.008, bucket);
+// side plate edge reinforcement + top cross plate
+for (const s of [1, -1]) hose([v3(-0.98, -1.08, s * 0.68), v3(-0.6, -0.55, s * 0.68), v3(-0.3, -0.15, s * 0.68), v3(-0.05, 0.08, s * 0.68)], 0.025, M.yellow, bucket, 24);
+rbox(-0.12, 0.55, -0.04, 0.06, -BW / 2, BW / 2, M.yellow, 0.02, bucket);
+// cutting edge lip + teeth with adapters
+const tip = shellPts[shellPts.length - 1], pre = shellPts[shellPts.length - 6];
+const tdir = tip.clone().sub(pre).normalize(), tang = Math.atan2(tdir.y, tdir.x);
+{ const lip = rbox(-0.12, 0.08, -0.03, 0.03, -BW / 2 - 0.02, BW / 2 + 0.02, M.yellowDark, 0.01, bucket);
+  lip.position.set(tip.x - tdir.x * 0.08, tip.y - tdir.y * 0.08 + 0.01, 0); lip.rotation.z = tang; }
+const toothShape = polyShape([v2(-0.12, -0.065), v2(0.12, -0.06), v2(0.3, -0.02), v2(0.33, 0.0), v2(0.3, 0.02), v2(0.12, 0.055), v2(-0.12, 0.065)]);
+for (let i = 0; i < 5; i++) {
+  const z = -0.52 + i * 0.26;
+  const t = extrudeXY(toothShape, 0.1, M.yellowDark, z, 0.015, bucket);
+  t.position.set(tip.x, tip.y, z); t.rotation.z = tang;
+  pinZ(tip.x + tdir.x * 0.06, tip.y + tdir.y * 0.06, z, 0.02, 0.12, M.black, bucket);
+}
+// wear strips on the bucket bottom
+for (const z of [-0.42, 0, 0.42]) {
+  const pts = []; for (let i = 18; i <= 52; i += 2) { const p = shellPts[i]; const q = shellPts[i + 1] || p; const n = v2(-(q.y - p.y), q.x - p.x).normalize();
+    pts.push(v3(p.x - n.x * 0.02, p.y - n.y * 0.02, z)); }
+  hose(pts, 0.018, M.yellowDark, bucket, 48);
+}
+// ears holding the stick pin (0,0) and link pin (0.5,0)
+for (const s of [1, -1]) extrudeXY(band([v2(0, 0), v2(0.5, 0)], () => 0.32).shape, 0.05, M.yellow, s * 0.25, 0.012, bucket);
+pinZ(0, 0, 0, 0.075, 0.66, M.steel, bucket); for (const s of [1, -1]) pinZ(0, 0, s * 0.33, 0.1, 0.03, M.black, bucket);
+
+// ---------------------------------------------------------------------
+subject.traverse(o => { if (o.isMesh) { o.castShadow = !o.userData.noShadow && o.material !== M.glass; o.receiveShadow = true; } });
+
+const box3 = new THREE.Box3().setFromObject(subject);
+const size = box3.getSize(new V3()), center = box3.getCenter(new V3());
+function contactShadow(rx, rz, opacity = 0.4) {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'), grd = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  grd.addColorStop(0, `rgba(0,0,0,${opacity})`); grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 256, 256);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(rx * 2, rz * 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2; m.position.set(0, 0.002, 0); m.renderOrder = -1; return m;
+}
+scene.add(contactShadow(3.2, 2.2));
+const r = Math.max(size.x, size.y, size.z) * 0.85;
+key.target.position.copy(center); scene.add(key.target);
+key.position.copy(center).add(v3(6, 9, 7).setLength(r * 3));
+Object.assign(key.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 0.1, far: r * 8 });
+key.shadow.camera.updateProjectionMatrix();
+controls.target.copy(center);
+
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+const render = () => renderer.render(scene, camera);
+renderer.setAnimationLoop(() => { controls.update(); render(); });
+window.__three = { THREE, scene, camera, renderer, controls, subject, render };
+window.__ready = true;
+</script>
+</body>
+</html>

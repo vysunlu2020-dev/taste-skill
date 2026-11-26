@@ -100,7 +100,7 @@ Start every scene from `assets/starter.html` (it exposes the hooks the renderer 
 
 ```bash
 node <skill>/scripts/render-views.mjs path/to/scene.html --out /tmp/renders
-# options: --views front,side,top,three-quarter,back,low,detail
+# options: --views front,side,top,three-quarter,back,low,-55:18 (az:el custom)
 #          --size 1200 --zoom 2.5 --wireframe --normals --grey
 ```
 
@@ -129,6 +129,12 @@ without having looked at the renders.** Two to four passes is normal.
 | `scripts/render-views.mjs <scene.html>` | multi-angle renders, close-ups, wireframe/clay passes, contact sheet, report |
 | `scripts/sketchfab-refs.mjs "<query>"` | searches Sketchfab (API is proxy-authenticated in cloud sessions) for reference models: names, face/vertex counts, tags, viewer links; downloads thumbnails when `media.sketchfab.com` is reachable |
 | `assets/starter.html` | Three.js r170 scene with studio lighting, tone mapping, contact shadow, orbit controls and the `window.__scene` / `__ready` hooks |
+
+## Worked example
+
+`examples/excavator-330.html`: a 30 t hydraulic excavator built from three reference photos with this loop
+(55-line detail inventory at the top of the file, ~150k triangles, 360 meshes); `excavator-330-views.webp` is
+its contact sheet. Read it for band-offset booms, hydraulic cylinders, instanced track chains and linkages.
 
 ## References
 
