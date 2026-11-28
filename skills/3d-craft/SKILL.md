@@ -113,7 +113,8 @@ triangle, material counts, bounding box, empty/blank-frame and console-error che
 critique in `references/verify.md`: go through the detail inventory line by line and tick each
 item you can see. Anything missing, floating, intersecting, mis-scaled, too shiny, too clean or
 too dark is a bug. Fix the worst one, re-render, look again. **Never report a 3D result as done
-without having looked at the renders.** Two to four passes is normal.
+without having looked at the renders.** When there is a reference image, render the same camera
+angle and paste both side by side: comparing from memory misses proportion errors. Two to four passes is normal.
 
 ### 8. Deliver
 
@@ -127,6 +128,7 @@ without having looked at the renders.** Two to four passes is normal.
 | Script | Does |
 |---|---|
 | `scripts/render-views.mjs <scene.html>` | multi-angle renders, close-ups, wireframe/clay passes, contact sheet, report |
+| `scripts/probe.mjs <scene.html>` | world bounding box of every mesh: catches decals buried inside a surface, covers that don't protrude, gaps |
 | `scripts/sketchfab-refs.mjs "<query>"` | searches Sketchfab (API is proxy-authenticated in cloud sessions) for reference models: names, face/vertex counts, tags, viewer links; downloads thumbnails when `media.sketchfab.com` is reachable |
 | `assets/starter.html` | Three.js r170 scene with studio lighting, tone mapping, contact shadow, orbit controls and the `window.__scene` / `__ready` hooks |
 
